@@ -1,0 +1,16 @@
+import type { Page } from "playwright-core";
+import { type ImageFormat } from "../constants.js";
+import type { AudioProbeResult, DownloadedImage, LoudnessResult } from "./types.js";
+export declare function isGeminiBlobUrl(url: string): boolean;
+export declare function validateMediaUrl(url: string): string;
+export declare function toFullResImageUrl(url: string): string;
+export declare function looksLikeHtml(buf: Buffer): boolean;
+export declare function detectRasterFormat(buf: Buffer): "png" | "jpeg" | "webp" | "gif" | null;
+export declare function downloadImageInPage(page: Page, url: string, targetFormat: ImageFormat): Promise<DownloadedImage>;
+export declare function downloadBinaryInPage(page: Page, url: string): Promise<Buffer>;
+export declare function hasBinary(name: string): Promise<boolean>;
+export declare function parseFfprobeJson(stdout: string, fallbackSizeBytes?: number): AudioProbeResult;
+export declare function parseEbur128Output(stderr: string): LoudnessResult;
+export declare function probeAudio(filePath: string): Promise<AudioProbeResult>;
+export declare function measureLoudness(filePath: string): Promise<LoudnessResult>;
+export declare function transcodeWav48k(srcPath: string, destPath: string): Promise<void>;

@@ -1,0 +1,51 @@
+export declare const GEMINI_ORIGIN = "https://gemini.google.com";
+export declare const GEMINI_APP_URL = "https://gemini.google.com/app?hl=en";
+export declare const DEFAULT_PROFILE_NAME = "default";
+export declare const DEFAULT_IDLE_TIMEOUT_SEC = 180;
+export declare const ALLOWED_MEDIA_HOST_SUFFIXES: readonly ["googleusercontent.com", "google.com", "ggpht.com", "gstatic.com"];
+export declare const THINKING_LEVELS: readonly ["low", "medium", "high"];
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
+export interface ModelSpec {
+    key: string;
+    hash: string | null;
+    uiLabels: readonly string[];
+    defaultThinking: ThinkingLevel;
+    supportsThinking: boolean;
+}
+export declare const MODELS: Record<string, ModelSpec>;
+export declare const MODEL_ALIASES: Record<string, string>;
+export declare const IMAGE_MODELS: readonly ["nb3", "neon", "pro", "flash", "nb2", "fast", "hydrogen", "auto"];
+export declare const MUSIC_MODELS: readonly ["neon", "pro", "argon", "flash", "hydrogen", "thinking", "lite", "auto"];
+export declare const CHAT_MODELS: readonly ["neon", "pro", "argon", "flash", "fast", "hydrogen", "thinking", "lite", "auto"];
+export declare const IMAGE_ASPECTS: readonly ["1:1", "3:4", "4:3", "9:16", "16:9"];
+export type ImageAspect = (typeof IMAGE_ASPECTS)[number];
+export declare const IMAGE_ASPECT_ALIASES: Record<string, ImageAspect>;
+export declare const IMAGE_FORMATS: readonly ["png", "jpeg", "webp"];
+export type ImageFormat = (typeof IMAGE_FORMATS)[number];
+export declare const IMAGE_FORMAT_EXTENSIONS: Record<ImageFormat, string>;
+export declare const MUSIC_LENGTHS: {
+    readonly short: "Short";
+    readonly standard: "Standard";
+};
+export type MusicLengthKey = keyof typeof MUSIC_LENGTHS;
+export declare const MUSIC_VOCALS: {
+    readonly custom: "Custom, Based on your prompt";
+    readonly vocals: "Vocals on";
+    readonly vocals_on: "Vocals on";
+    readonly instrumental: "Instrumental";
+};
+export declare const MUSIC_GENRES: readonly ["Pop", "Hip-hop & rap", "Rock", "K-pop", "Latin", "Electronic", "R&B", "Country", "Afrobeats", "Reggae", "Jazz & blues", "Classical", "Folk", "Lo-fi", "Acoustic", "Cinematic", "Ambient"];
+export declare const MUSIC_GENRE_ALIASES: Record<string, string>;
+export declare const MUSIC_TEMPLATES: readonly ["Soundscape", "Background music", "Memorize something", "Text messages", "Intro music", "Montage", "Say it with a track", "Brand jingle", "Ringtone", "Streaming", "Speech to song", "Rap battle", "Comedy", "Team anthem", "Sports recap", "Party invite", "Happy birthday", "Friend appreciation", "Love story", "Birthday roast", "Ode to your pet", "Hometown tribute", "Weather report", "Business promo"];
+export declare const LIMIT_FEATURES: Record<number, string>;
+export declare const LIMIT_FEATURE_IDS: number[];
+export declare function normalizeImageModel(model?: string): ModelSpec;
+export declare function normalizeMusicModel(model?: string): ModelSpec;
+export declare function normalizeChatModel(model?: string): ModelSpec;
+export declare function normalizeThinkingLevel(level: string | undefined, fallback?: ThinkingLevel): ThinkingLevel;
+export declare function normalizeImageAspect(aspect?: string): ImageAspect | undefined;
+export declare function normalizeImageFormat(format?: string): ImageFormat;
+export declare function normalizeMusicLength(length?: string): "Short" | "Standard";
+export declare function normalizeMusicVocals(vocals?: string): string;
+export declare function normalizeMusicGenre(genre?: string): string | undefined;
+export declare function normalizeMusicTemplate(template?: string): string | undefined;
