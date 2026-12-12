@@ -17,7 +17,7 @@ GitHub: <https://github.com/hanlin-luo/gemweb>
 ```text
 请帮我安装并配置 gemweb（https://github.com/hanlin-luo/gemweb），接通 Gemini 网页版的原生 2K 生图、Lyria 3.5 配乐、对话与配额查询。
 1. 检查本机 Node.js（需要 >= 20）和 Chrome/Brave/Edge。
-2. 运行 `npm install -g gemweb`（若 npm 不可用，则 clone https://github.com/hanlin-luo/gemweb.git 后执行 `npm install && npm run build && npm link`）。
+2. 运行 `npm install -g github:hanlin-luo/gemweb`（若需本地源码构建，则 clone https://github.com/hanlin-luo/gemweb.git 后执行 `npm install && npm run build && npm link`）。
 3. 运行 `gemweb doctor` 确认浏览器探测正常，再运行 `gemweb setup add all` 自动接入客户端 MCP 与 SKILL.md（并用 `gemweb setup list` 核对）。
 4. 告诉我运行 `gemweb login` 在弹出的浏览器窗口里完成 Google 登录。
 5. 我确认已登录后，运行 `gemweb status` 和 `gemweb limits` 验证就绪。
@@ -29,7 +29,7 @@ GitHub: <https://github.com/hanlin-luo/gemweb>
 ```text
 Please install and configure gemweb (https://github.com/hanlin-luo/gemweb) for my local AI client.
 1. Check Node.js (>= 20) and Chrome/Brave/Edge.
-2. Run `npm install -g gemweb` (fallback: clone https://github.com/hanlin-luo/gemweb.git, run `npm install && npm run build && npm link`).
+2. Run `npm install -g github:hanlin-luo/gemweb` (or clone https://github.com/hanlin-luo/gemweb.git, run `npm install && npm run build && npm link`).
 3. Run `gemweb doctor`, then `gemweb setup add all` to register the MCP server and bundled SKILL.md (`gemweb setup list` to verify).
 4. Ask me to run `gemweb login` and sign in to Google in the opened Chrome window.
 5. Once I confirm sign-in, verify with `gemweb status` and `gemweb limits`.
@@ -43,8 +43,8 @@ Keep usage strictly personal and low-frequency on demand — no cron loops or ba
 前置条件：本机已安装 **Node.js >= 20** 与 Chrome / Brave / Edge（可选安装 `ffmpeg` / `ffprobe` 用于音乐响度检验与 `--wav` 导出）。
 
 ```bash
-# 1. 安装（或源码构建：git clone -> npm install && npm run build && npm link）
-npm install -g gemweb
+# 1. 直接从 GitHub 安装（或源码构建：git clone -> npm install && npm run build && npm link）
+npm install -g github:hanlin-luo/gemweb
 
 # 2. 一键接入已安装的 AI 客户端 MCP 与 Skill
 #    支持: claude, cursor, codex, antigravity, claude-desktop, windsurf（可用 setup list / setup remove 管理）

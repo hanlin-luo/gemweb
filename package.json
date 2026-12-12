@@ -49,6 +49,7 @@
   ],
   "scripts": {
     "build": "tsc && node -e \"require('node:fs').chmodSync('dist/bin.js', 0o755)\"",
+    "prepare": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
