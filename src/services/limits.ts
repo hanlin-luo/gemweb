@@ -181,7 +181,7 @@ function isLimitEntry(node: unknown): node is unknown[] {
     node.length >= 4 &&
     Array.isArray(node[0]) &&
     node[0].length >= 2 &&
-    typeof node[0][0] === "number" &&
+    (node[0][0] === null || typeof node[0][0] === "number") &&
     typeof node[0][1] === "number" &&
     Number.isInteger(node[0][1]) &&
     (Array.isArray(node[3]) || node[3] === null)

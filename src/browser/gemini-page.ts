@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import type { Locator, Page, Response } from "playwright-core";
+import { join, resolve, sep } from "node:path";
+import type { CDPSession, Locator, Page, Response } from "playwright-core";
 import {
   GEMINI_APP_URL,
   MODELS,
@@ -83,8 +83,14 @@ const MUSIC_REFUSAL_PATTERNS: readonly RegExp[] = [
   /\bmusic\s+generation\s+(?:isn'?t|is not)\s+available\b/i,
   /\bcan'?t\s+create\s+(?:music|audio|a track|a song)\b/i,
   /\bcopyright(?:ed)?\b.*\b(?:can'?t|cannot|unable)\b/i,
+  /\bmusic\s+generation\s+(?:could\s+not|couldn'?t|did\s+not|didn'?t|failed\s+to)\s+complete\b/i,
+  /\bgeneration\s+failed\b/i,
+  /\btry\s+again,\s+or\s+adjust\s+the\s+prompt\b/i,
   /无法生成|不能直接生成|无法直接生成|不能生成|无法创作|暂时无法|遇到错误|出现错误|无法满足该请求|不符合.*政策|无法.{0,8}(?:生成|导出).{0,8}(?:音频|音乐)/,
 ];
+
+const MUSIC_PROGRESS_TEXT_RE =
+  /\b(?:generating|creating|composing|drafting|connecting|loading|rendering|processing|preparing)\b|正在(?:生成|创作|处理|加载|连接)/i;
 
 const QUOTA_PATTERNS: readonly RegExp[] = [
   /\b(?:reached|hit|exceeded)\s+(?:your|the)\s+(?:\w+\s+){0,3}limit\b/i,
@@ -149,18 +155,37 @@ export function extractCidFromUrl(url: string): string | undefined {
   return id.startsWith("c_") ? id : `c_${id}`;
 }
 
-async function firstVisibleLocator(page: Page, selectors: readonly string[], timeoutMs = 1000): Promise<Locator | null> {
-  for (const selector of selectors) {
-    const locator = page.locator(selector).first();
-    try {
-      if (await locator.isVisible({ timeout: timeoutMs })) {
-        return locator;
+async function waitForAnyLocator(
+  locators: readonly Locator[],
+  timeoutMs = 3000,
+): Promise<Locator | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    for (const locator of locators) {
+      try {
+        if (await locator.isVisible()) {
+          return locator;
+        }
+      } catch {
+        // Try next locator
       }
-    } catch {
-      // Try next selector
     }
+    if (Date.now() >= deadline) {
+      return null;
+    }
+    await sleep(150);
   }
-  return null;
+}
+
+async function firstVisibleLocator(
+  page: Page,
+  selectors: readonly string[],
+  timeoutMs = 3000,
+): Promise<Locator | null> {
+  return waitForAnyLocator(
+    selectors.map((selector) => page.locator(selector).first()),
+    timeoutMs,
+  );
 }
 
 async function dismissOptionalModals(page: Page): Promise<void> {
@@ -407,18 +432,21 @@ export async function selectModelAndThinking(
     throw new BrowserError(`Unknown model key '${modelKey}' for UI selection.`);
   }
 
-  const picker = await firstVisibleLocator(page, MODEL_PICKER_SELECTORS, 3000);
+  const picker = await firstVisibleLocator(page, MODEL_PICKER_SELECTORS, 10_000);
   if (!picker) {
     if (spec.key === "auto") return "Auto";
     throw new BrowserError(`Could not find Gemini model selector button for model '${modelKey}'.`);
   }
 
   await picker.click({ timeout: 5000 });
-  await sleep(400);
+  await sleep(300);
 
   const optionCandidates: Locator[] = [];
   if (spec.hash) {
     optionCandidates.push(page.locator(`[data-test-id="bard-mode-option-${spec.hash}"]`).first());
+  }
+  if (spec.key === "auto") {
+    optionCandidates.push(page.locator('[data-test-id="bard-mode-option-8c46e95b1a07cecc"]').first());
   }
   optionCandidates.push(page.locator(`[data-test-id="bard-mode-option-${spec.key}"]`).first());
 
@@ -426,30 +454,35 @@ export async function selectModelAndThinking(
     const exactRe = new RegExp(`^${escapeRegex(label)}$`, "i");
     const partialRe = new RegExp(`\\b${escapeRegex(label)}\\b`, "i");
     optionCandidates.push(
-      page.locator('[role="menuitem"], [role="menuitemradio"], [role="option"], button').filter({ hasText: exactRe }).first(),
+      page
+        .locator('.cdk-overlay-container [role="menuitemradio"], .cdk-overlay-container [role="menuitem"], [role="menuitemradio"], [role="menuitem"], [role="option"]')
+        .filter({ hasText: exactRe })
+        .first(),
     );
     optionCandidates.push(
-      page.locator('[role="menuitem"], [role="menuitemradio"], [role="option"], button').filter({ hasText: partialRe }).first(),
+      page
+        .locator('.cdk-overlay-container [role="menuitemradio"], .cdk-overlay-container [role="menuitem"], [role="menuitemradio"], [role="menuitem"], [role="option"]')
+        .filter({ hasText: partialRe })
+        .first(),
     );
   }
 
   let selectedLabel: string | undefined;
-  for (const candidate of optionCandidates) {
-    try {
-      if (await candidate.isVisible({ timeout: 700 })) {
-        const disabled =
-          (await candidate.getAttribute("aria-disabled")) === "true" ||
-          (await candidate.isDisabled().catch(() => false));
-        if (disabled) {
-          throw new QuotaError(`Model option '${modelKey}' is currently disabled in Gemini UI.`);
-        }
-        selectedLabel = (await candidate.innerText().catch(() => "")).trim().split("\n")[0]?.trim() || spec.uiLabels[0];
-        await candidate.click({ timeout: 5000 });
-        await sleep(350);
-        break;
-      }
-    } catch (err) {
-      if (err instanceof QuotaError) throw err;
+  const candidate = await waitForAnyLocator(optionCandidates, 4000);
+  if (candidate) {
+    const disabled =
+      (await candidate.getAttribute("aria-disabled")) === "true" ||
+      (await candidate.isDisabled().catch(() => false));
+    if (disabled) {
+      await page.keyboard.press("Escape").catch(() => {});
+      throw new QuotaError(`Model option '${modelKey}' is currently disabled in Gemini UI.`);
+    }
+    selectedLabel =
+      (await candidate.innerText().catch(() => "")).trim().split("\n")[0]?.trim() || spec.uiLabels[0];
+    const alreadyChecked = (await candidate.getAttribute("aria-checked")) === "true";
+    if (!alreadyChecked) {
+      await candidate.click({ timeout: 5000 });
+      await sleep(350);
     }
   }
 
@@ -463,45 +496,52 @@ export async function selectModelAndThinking(
 
   if (spec.supportsThinking) {
     const labels = THINKING_LABEL_MAP[thinking];
-    const thinkingTrigger = page
-      .locator('button, [role="menuitem"], [role="button"]')
-      .filter({ hasText: /Thinking\s*level|思考程度|思考深度/i })
-      .first();
+    const thinkingLocators = [
+      page.locator('.cdk-overlay-container [value="thinking_level"], [value="thinking_level"]').first(),
+      page
+        .locator('.cdk-overlay-container [role="menuitem"], [role="menuitem"]')
+        .filter({ hasText: /Thinking\s*level|思考程度|思考深度/i })
+        .first(),
+    ];
 
     try {
-      let triggerVisible = await thinkingTrigger.isVisible({ timeout: 700 });
-      if (!triggerVisible) {
-        // Some Gemini layouts place Thinking level inside the reopened mode menu.
+      let thinkingTrigger = await waitForAnyLocator(thinkingLocators, 1200);
+      if (!thinkingTrigger) {
+        // Selecting a different base model closes the menu on some Gemini builds.
         await picker.click({ timeout: 3000 });
         await sleep(300);
-        triggerVisible = await thinkingTrigger.isVisible({ timeout: 1000 });
+        thinkingTrigger = await waitForAnyLocator(thinkingLocators, 2500);
       }
 
-      if (triggerVisible) {
+      if (thinkingTrigger) {
         await thinkingTrigger.click({ timeout: 3000 });
-        await sleep(300);
-        let thinkingClicked = false;
-        for (const label of labels) {
-          const opt = page
-            .locator('[role="menuitem"], [role="menuitemradio"], [role="option"], button')
-            .filter({ hasText: new RegExp(`^${escapeRegex(label)}$|\\b${escapeRegex(label)}\\b`, "i") })
-            .first();
-          if (await opt.isVisible({ timeout: 800 }).catch(() => false)) {
+        await sleep(250);
+        const thinkingOptionLocators = labels.map((label) =>
+          page
+            .locator('.cdk-overlay-container [role="menuitemradio"], .cdk-overlay-container [role="menuitem"], [role="menuitemradio"], [role="menuitem"], [role="option"]')
+            .filter({
+              hasText: new RegExp(`^\\s*${escapeRegex(label)}(?:\\s|$|\\n)`, "i"),
+            })
+            .first(),
+        );
+        const opt = await waitForAnyLocator(thinkingOptionLocators, 2500);
+        if (opt) {
+          const optChecked = (await opt.getAttribute("aria-checked")) === "true";
+          if (!optChecked) {
             await opt.click({ timeout: 3000 });
             await sleep(250);
-            thinkingClicked = true;
-            break;
           }
         }
-        if (!thinkingClicked) {
-          await page.keyboard.press("Escape").catch(() => {});
-        }
-      } else {
-        await page.keyboard.press("Escape").catch(() => {});
       }
     } catch {
+      // Best-effort overlay close below
+    } finally {
       await page.keyboard.press("Escape").catch(() => {});
+      await sleep(150);
     }
+  } else {
+    await page.keyboard.press("Escape").catch(() => {});
+    await sleep(150);
   }
 
   return selectedLabel;
@@ -536,35 +576,57 @@ export async function activateTool(page: Page, tool: "image" | "music"): Promise
       ? ["Create image", "Create images", "Images", "生成图片", "创建图片", "图片"]
       : ["Create music", "Music", "生成音乐", "创作音乐", "音乐"];
 
-  let clicked = false;
-  for (const label of labels) {
-    const item = page
-      .locator('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], button')
+  const itemCandidates = labels.map((label) =>
+    page
+      .locator(
+        '.cdk-overlay-container gem-menu-item, .cdk-overlay-container [role="menuitemcheckbox"], .cdk-overlay-container [role="menuitem"], gem-menu-item, [role="menuitemcheckbox"], [role="menuitem"], [role="option"], button.toolbox-drawer-item-list-button',
+      )
       .filter({ hasText: new RegExp(`^${escapeRegex(label)}$|${escapeRegex(label)}`, "i") })
-      .first();
-    if (!(await item.isVisible({ timeout: 700 }).catch(() => false))) {
-      continue;
-    }
-    const ariaDisabled = await item.getAttribute("aria-disabled");
-    const isDisabled = ariaDisabled === "true" || (await item.isDisabled().catch(() => false));
-    if (isDisabled) {
-      await page.keyboard.press("Escape").catch(() => {});
-      throw new QuotaError(
-        `Gemini '${tool}' tool is disabled (quota reached or unavailable on this account).`,
-      );
-    }
-    await item.click({ timeout: 5000 });
-    clicked = true;
-    await sleep(500);
-    break;
-  }
-
-  if (!clicked) {
+      .first(),
+  );
+  const item = await waitForAnyLocator(itemCandidates, 4000);
+  if (!item) {
     await page.keyboard.press("Escape").catch(() => {});
     throw new BrowserError(`Could not find '${tool}' tool option in Gemini Upload & tools menu.`);
   }
 
+  const ariaDisabled = await item.getAttribute("aria-disabled");
+  const isDisabled = ariaDisabled === "true" || (await item.isDisabled().catch(() => false));
+  if (isDisabled) {
+    await page.keyboard.press("Escape").catch(() => {});
+    throw new QuotaError(
+      `Gemini '${tool}' tool is disabled (quota reached or unavailable on this account).`,
+    );
+  }
+  await item.click({ timeout: 5000 });
+
+  await waitForAnyLocator(
+    [
+      ...deselectPatterns.map((p) => page.getByRole("button", { name: p }).first()),
+      page.locator("button.toolbox-drawer-item-deselect-button").first(),
+    ],
+    5000,
+  );
   await dismissOptionalModals(page);
+}
+
+async function findCompanionControlButton(
+  page: Page,
+  control: "Aspect ratio" | "Length" | "Vocals" | "Genre",
+  timeoutMs = 4000,
+): Promise<Locator | null> {
+  const controlNames = CONTROL_LABELS[control];
+  const candidates: Locator[] = [];
+  for (const name of controlNames) {
+    const escaped = escapeRegex(name);
+    candidates.push(
+      page.locator(`button[aria-label^="${name},"]`).first(),
+      page.locator(`button[aria-label="${name}"]`).first(),
+      page.getByRole("button", { name: new RegExp(`^${escaped}(?:\\s*,|\\s*$)`, "i") }).first(),
+      page.locator("button").filter({ hasText: new RegExp(`^${escaped}$`, "i") }).first(),
+    );
+  }
+  return waitForAnyLocator(candidates, timeoutMs);
 }
 
 export async function selectCompanionOption(
@@ -572,26 +634,7 @@ export async function selectCompanionOption(
   control: "Aspect ratio" | "Length" | "Vocals" | "Genre",
   value: string,
 ): Promise<void> {
-  const controlNames = CONTROL_LABELS[control];
-  let controlButton: Locator | null = null;
-
-  for (const name of controlNames) {
-    const escaped = escapeRegex(name);
-    const candidates = [
-      page.locator(`button[aria-label^="${name},"]`).first(),
-      page.locator(`button[aria-label="${name}"]`).first(),
-      page.getByRole("button", { name: new RegExp(`^${escaped}(?:\\s*,|\\s*$)`, "i") }).first(),
-      page.locator("button").filter({ hasText: new RegExp(`^${escaped}$`, "i") }).first(),
-    ];
-    for (const candidate of candidates) {
-      if (await candidate.isVisible({ timeout: 600 }).catch(() => false)) {
-        controlButton = candidate;
-        break;
-      }
-    }
-    if (controlButton) break;
-  }
-
+  const controlButton = await findCompanionControlButton(page, control, 4000);
   if (!controlButton) {
     throw new BrowserError(`Could not find '${control}' control button in Gemini tool panel.`);
   }
@@ -607,7 +650,7 @@ export async function selectCompanionOption(
   }
 
   await controlButton.click({ timeout: 5000 });
-  await sleep(350);
+  await sleep(300);
 
   const valueParts = value.split(",").map((part) => part.trim()).filter(Boolean);
   const primaryValue = valueParts[0] ?? value;
@@ -617,16 +660,19 @@ export async function selectCompanionOption(
     new RegExp(escapeRegex(primaryValue), "i"),
   ];
 
-  for (const matcher of optionMatchers) {
-    const option = page
-      .locator('[role="menuitem"], [role="menuitemradio"], [role="option"], button')
+  const optionLocators = optionMatchers.map((matcher) =>
+    page
+      .locator(
+        '.cdk-overlay-container input-companion-item, .cdk-overlay-container gem-menu-item, .cdk-overlay-container [role="menuitemradio"], .cdk-overlay-container [role="menuitem"], input-companion-item, gem-menu-item, [role="menuitemradio"], [role="menuitem"], [role="option"]',
+      )
       .filter({ hasText: matcher })
-      .first();
-    if (await option.isVisible({ timeout: 800 }).catch(() => false)) {
-      await option.click({ timeout: 5000 });
-      await sleep(300);
-      return;
-    }
+      .first(),
+  );
+  const option = await waitForAnyLocator(optionLocators, 3000);
+  if (option) {
+    await option.click({ timeout: 5000 });
+    await sleep(300);
+    return;
   }
 
   await page.keyboard.press("Escape").catch(() => {});
@@ -637,17 +683,18 @@ export async function selectMusicTemplate(page: Page, templateName: string): Pro
   const exactRe = new RegExp(`^${escapeRegex(templateName)}$`, "i");
   const partialRe = new RegExp(escapeRegex(templateName), "i");
   const candidates = [
+    page.locator(`button.template-card-button[aria-label="${templateName}"]`).first(),
+    page.locator("button.template-card-button").filter({ hasText: exactRe }).first(),
     page.getByRole("button", { name: exactRe }).first(),
     page.locator('[role="button"], button, mat-card').filter({ hasText: exactRe }).first(),
     page.locator('[role="button"], button, mat-card').filter({ hasText: partialRe }).first(),
   ];
 
-  for (const candidate of candidates) {
-    if (await candidate.isVisible({ timeout: 1200 }).catch(() => false)) {
-      await candidate.click({ timeout: 5000 });
-      await sleep(400);
-      return;
-    }
+  const candidate = await waitForAnyLocator(candidates, 5000);
+  if (candidate) {
+    await candidate.click({ timeout: 5000 });
+    await sleep(400);
+    return;
   }
 
   throw new BrowserError(`Could not locate music template '${templateName}' on the Create music view.`);
@@ -668,14 +715,18 @@ export async function attachLocalFiles(page: Page, filePaths: readonly string[])
   await openUploadToolsMenu(page);
 
   const uploadTriggerLabels = ["Upload files", "Upload file", "Upload from computer", "上传文件", "从计算机上传"];
-  for (const label of uploadTriggerLabels) {
-    const trigger = page
-      .locator('[role="menuitem"], [role="option"], button')
-      .filter({ hasText: new RegExp(escapeRegex(label), "i") })
-      .first();
-    if (!(await trigger.isVisible({ timeout: 800 }).catch(() => false))) {
-      continue;
-    }
+  const uploadCandidates: Locator[] = [
+    page.locator('.cdk-overlay-container button[data-test-id="local-images-files-uploader-button"]').first(),
+    page.locator('button[data-test-id="local-images-files-uploader-button"]').first(),
+    ...uploadTriggerLabels.map((label) =>
+      page
+        .locator('.cdk-overlay-container gem-menu-item, .cdk-overlay-container [role="menuitem"], gem-menu-item, [role="menuitem"], [role="option"]')
+        .filter({ hasText: new RegExp(escapeRegex(label), "i") })
+        .first(),
+    ),
+  ];
+  const trigger = await waitForAnyLocator(uploadCandidates, 3500);
+  if (trigger) {
     try {
       const [chooser] = await Promise.all([
         page.waitForEvent("filechooser", { timeout: 6000 }),
@@ -683,7 +734,6 @@ export async function attachLocalFiles(page: Page, filePaths: readonly string[])
       ]);
       await chooser.setFiles(resolvedPaths);
       uploaded = true;
-      break;
     } catch {
       // Fallback to direct file input below
     }
@@ -694,6 +744,7 @@ export async function attachLocalFiles(page: Page, filePaths: readonly string[])
     if ((await fileInput.count()) > 0) {
       await fileInput.setInputFiles(resolvedPaths);
       uploaded = true;
+      await page.keyboard.press("Escape").catch(() => {});
     }
   }
 
@@ -780,23 +831,40 @@ export async function insertPromptAndSend(
 }
 
 async function isGenerationActive(page: Page): Promise<boolean> {
-  for (const selector of STOP_GENERATION_SELECTORS) {
-    if (await page.locator(selector).first().isVisible({ timeout: 150 }).catch(() => false)) {
-      return true;
+  return page.evaluate((stopSelectors: readonly string[]) => {
+    for (const selector of stopSelectors) {
+      const buttons = Array.from(document.querySelectorAll(selector));
+      const hasVisibleStop = buttons.some((btn) => {
+        const rect = btn.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+      if (hasVisibleStop) {
+        return true;
+      }
     }
-  }
-  return page.evaluate(() => {
+
     const responses = Array.from(document.querySelectorAll("model-response"));
     const latest = responses[responses.length - 1];
     if (!latest) return false;
+
     const indicators = latest.querySelectorAll(
-      'mat-progress-bar, mat-progress-spinner, [role="progressbar"], .loading-indicator, .response-streaming',
+      'mat-progress-bar, mat-progress-spinner, [role="progressbar"], .loading-indicator, .response-streaming, .image-gen-shimmer-placeholder, image-gen-wait-time-starter, [aria-busy="true"]',
     );
-    return Array.from(indicators).some((el) => {
+    const hasVisibleIndicator = Array.from(indicators).some((el) => {
       const rect = el.getBoundingClientRect();
       return rect.width > 0 && rect.height > 0;
     });
-  });
+    if (hasVisibleIndicator) {
+      return true;
+    }
+
+    const genImgs = Array.from(latest.querySelectorAll("generated-image img, single-image img"));
+    return genImgs.some((el) => {
+      const img = el as HTMLImageElement;
+      const src = img.currentSrc || img.src || img.getAttribute("src") || "";
+      return !src || !img.complete || img.naturalWidth === 0;
+    });
+  }, STOP_GENERATION_SELECTORS);
 }
 
 async function readLatestModelResponseCount(page: Page): Promise<number> {
@@ -805,44 +873,62 @@ async function readLatestModelResponseCount(page: Page): Promise<number> {
 
 async function inspectLatestImageResponse(page: Page, minIndex: number): Promise<{
   hasNewResponse: boolean;
+  hasPendingImageContainer: boolean;
   text: string;
   imageUrls: string[];
 }> {
   return page.evaluate((startIdx: number) => {
     const responses = Array.from(document.querySelectorAll("model-response"));
     if (responses.length <= startIdx) {
-      return { hasNewResponse: false, text: "", imageUrls: [] };
+      return { hasNewResponse: false, hasPendingImageContainer: false, text: "", imageUrls: [] };
     }
     const latest = responses[responses.length - 1];
     if (!latest) {
-      return { hasNewResponse: false, text: "", imageUrls: [] };
+      return { hasNewResponse: false, hasPendingImageContainer: false, text: "", imageUrls: [] };
     }
     const text = (latest.textContent ?? "").trim();
-    const imgs = Array.from(latest.querySelectorAll("img"));
+    const hasPendingImageContainer = Boolean(
+      latest.querySelector("generated-image, single-image, .image-gen-shimmer-placeholder, image-gen-wait-time-starter"),
+    );
+
+    const containerImgs = Array.from(latest.querySelectorAll("generated-image img, single-image img"));
+    const imgs = containerImgs.length > 0 ? containerImgs : Array.from(latest.querySelectorAll("img"));
     const urls: string[] = [];
-    for (const img of imgs) {
+    for (const el of imgs) {
+      const img = el as HTMLImageElement;
       const src = img.currentSrc || img.src || "";
       if (!src) continue;
-      let host = "";
-      try {
-        host = new URL(src).hostname.toLowerCase();
-      } catch {
-        continue;
+
+      const isGeminiBlob = src.startsWith("blob:https://gemini.google.com/");
+      let allowed = isGeminiBlob;
+      if (!allowed) {
+        try {
+          const host = new URL(src).hostname.toLowerCase();
+          allowed =
+            host === "googleusercontent.com" ||
+            host.endsWith(".googleusercontent.com") ||
+            host === "ggpht.com" ||
+            host.endsWith(".ggpht.com");
+        } catch {
+          allowed = false;
+        }
       }
-      const allowedHost =
-        host === "googleusercontent.com" ||
-        host.endsWith(".googleusercontent.com") ||
-        host === "ggpht.com" ||
-        host.endsWith(".ggpht.com");
-      if (!allowedHost) continue;
-      if (src.includes("=s32") || src.includes("=s48") || src.includes("=s64") || src.includes("/a/")) {
+      if (!allowed) continue;
+      if (
+        !isGeminiBlob &&
+        (src.includes("=s32") ||
+          src.includes("=s48") ||
+          src.includes("=s64") ||
+          src.includes("=s128-b16") ||
+          src.includes("/a/"))
+      ) {
         continue;
       }
       if (img.complete && img.naturalWidth >= 128 && img.naturalHeight >= 128) {
         urls.push(src);
       }
     }
-    return { hasNewResponse: true, text, imageUrls: urls };
+    return { hasNewResponse: true, hasPendingImageContainer, text, imageUrls: urls };
   }, minIndex);
 }
 
@@ -867,8 +953,14 @@ export async function runImageGeneration(
   const modelLabel = await selectModelAndThinking(page, params.modelKey, params.thinking);
   await activateTool(page, "image");
 
+  let effectivePrompt = params.prompt;
   if (params.aspect) {
-    await selectCompanionOption(page, "Aspect ratio", params.aspect);
+    const aspectBtn = await findCompanionControlButton(page, "Aspect ratio", 1200);
+    if (aspectBtn) {
+      await selectCompanionOption(page, "Aspect ratio", params.aspect);
+    } else if (!params.prompt.includes(params.aspect)) {
+      effectivePrompt = `${params.prompt.trim()}\nAspect ratio: ${params.aspect}.`;
+    }
   }
   if (params.refFiles && params.refFiles.length > 0) {
     await attachLocalFiles(page, params.refFiles);
@@ -902,7 +994,7 @@ export async function runImageGeneration(
 
   page.on("response", onResponse);
   try {
-    await insertPromptAndSend(page, params.prompt);
+    await insertPromptAndSend(page, effectivePrompt);
 
     const deadline = Date.now() + params.timeoutMs;
     let settledWithoutActiveCount = 0;
@@ -915,6 +1007,9 @@ export async function runImageGeneration(
 
       if (snapshot.hasNewResponse) {
         const urls = dedupeUrls(snapshot.imageUrls);
+        if (snapshot.hasPendingImageContainer && urls.length === 0) {
+          await page.locator("model-response").last().scrollIntoViewIfNeeded().catch(() => {});
+        }
         if (!active && urls.length > 0) {
           settledWithoutActiveCount += 1;
           if (settledWithoutActiveCount >= 2) {
@@ -925,9 +1020,13 @@ export async function runImageGeneration(
               ...(modelLabel ? { modelLabel } : {}),
             };
           }
-        } else if (!active && urls.length === 0) {
+        } else if (!active && urls.length === 0 && !snapshot.hasPendingImageContainer) {
           settledWithoutActiveCount += 1;
-          if (settledWithoutActiveCount >= 5) {
+          const substantiveText = snapshot.text.replace(/^Gemini said\s*/i, "").trim();
+          const hasExplicitOutcomeText =
+            isQuotaText(snapshot.text) || isRefusalText(snapshot.text, "image") || substantiveText.length > 20;
+          const threshold = hasExplicitOutcomeText ? 5 : 20;
+          if (settledWithoutActiveCount >= threshold) {
             const fallbackUrls = dedupeUrls(passiveImageUrls);
             if (fallbackUrls.length > 0 && !isRefusalText(snapshot.text, "image") && !isQuotaText(snapshot.text)) {
               return {
@@ -969,70 +1068,108 @@ export async function runImageGeneration(
   }
 }
 
-async function configureCdpDownloadDir(page: Page, downloadDir: string): Promise<void> {
+interface CdpDownloadGuard {
+  getCompletedPath: () => string | undefined;
+  cleanup: () => Promise<void>;
+}
+
+async function acquireCdpDownloadDir(page: Page, downloadDir: string): Promise<CdpDownloadGuard> {
   mkdirSync(downloadDir, { recursive: true });
+  const resolvedDir = resolve(downloadDir);
   const browser = page.context().browser();
-  let configured = false;
+  const activeSessions: CDPSession[] = [];
+  let completedFilePath: string | undefined;
+
+  const trackProgress = (session: CDPSession): void => {
+    session.on("Browser.downloadProgress", (event: { state?: string; filePath?: string }) => {
+      if (event.state === "completed" && typeof event.filePath === "string" && event.filePath.length > 0) {
+        const resolvedFile = resolve(event.filePath);
+        if (resolvedFile.startsWith(resolvedDir + sep)) {
+          completedFilePath = resolvedFile;
+        }
+      }
+    });
+  };
 
   if (browser) {
     try {
       const browserCdp = await browser.newBrowserCDPSession();
-      try {
-        await browserCdp.send("Browser.setDownloadBehavior", {
-          behavior: "allow",
-          downloadPath: downloadDir,
-          eventsEnabled: true,
-        });
-        configured = true;
-      } finally {
-        await browserCdp.detach().catch(() => {});
-      }
-    } catch {
-      // Try page-level CDP session below
-    }
-  }
-
-  try {
-    const pageCdp = await page.context().newCDPSession(page);
-    try {
-      await pageCdp.send("Browser.setDownloadBehavior", {
+      trackProgress(browserCdp);
+      await browserCdp.send("Browser.setDownloadBehavior", {
         behavior: "allow",
         downloadPath: downloadDir,
         eventsEnabled: true,
       });
-      configured = true;
+      activeSessions.push(browserCdp);
     } catch {
-      await pageCdp
-        .send("Page.setDownloadBehavior", {
-          behavior: "allow",
-          downloadPath: downloadDir,
-        })
-        .then(() => {
-          configured = true;
-        })
-        .catch(() => {});
-    } finally {
-      await pageCdp.detach().catch(() => {});
+      // Fall back to page-level CDP session below
     }
-  } catch {
-    // Handled below if neither succeeded
   }
 
-  if (!configured) {
+  if (activeSessions.length === 0) {
+    try {
+      const pageCdp = await page.context().newCDPSession(page);
+      trackProgress(pageCdp);
+      try {
+        await pageCdp.send("Browser.setDownloadBehavior", {
+          behavior: "allow",
+          downloadPath: downloadDir,
+          eventsEnabled: true,
+        });
+        activeSessions.push(pageCdp);
+      } catch {
+        try {
+          await pageCdp.send("Page.setDownloadBehavior", {
+            behavior: "allow",
+            downloadPath: downloadDir,
+          });
+          activeSessions.push(pageCdp);
+        } catch {
+          await pageCdp.detach().catch(() => {});
+        }
+      }
+    } catch {
+      // Handled below if no session succeeded
+    }
+  }
+
+  if (activeSessions.length === 0) {
     throw new BrowserError(`Failed to configure Chrome CDP download path '${downloadDir}'.`);
   }
+
+  return {
+    getCompletedPath: () => completedFilePath,
+    cleanup: async () => {
+      for (const session of activeSessions) {
+        await session.detach().catch(() => {});
+      }
+    },
+  };
 }
 
 async function waitForDownloadedFile(
   downloadDir: string,
   beforeFiles: ReadonlySet<string>,
   timeoutMs = 30_000,
+  getCompletedPath?: () => string | undefined,
 ): Promise<string> {
   const minBytes = 10 * 1024;
   const deadline = Date.now() + timeoutMs;
   const lastSizes = new Map<string, number>();
 
   while (Date.now() < deadline) {
+    const cdpPath = getCompletedPath?.();
+    if (cdpPath) {
+      try {
+        const st = statSync(cdpPath);
+        if (st.isFile() && st.size > minBytes) {
+          return cdpPath;
+        }
+      } catch {
+        // File might still be flushing
+      }
+    }
+
     let entries: string[] = [];
     try {
       entries = readdirSync(downloadDir);
@@ -1075,6 +1212,7 @@ async function waitForDownloadedFile(
 async function inspectLatestMusicResponse(page: Page, minIndex: number): Promise<{
   hasNewResponse: boolean;
   text: string;
+  hasVideoElement: boolean;
   videoReady: boolean;
   durationSec: number;
   videoSrc: string;
@@ -1086,6 +1224,7 @@ async function inspectLatestMusicResponse(page: Page, minIndex: number): Promise
       return {
         hasNewResponse: false,
         text: "",
+        hasVideoElement: false,
         videoReady: false,
         durationSec: 0,
         videoSrc: "",
@@ -1097,6 +1236,7 @@ async function inspectLatestMusicResponse(page: Page, minIndex: number): Promise
       return {
         hasNewResponse: false,
         text: "",
+        hasVideoElement: false,
         videoReady: false,
         durationSec: 0,
         videoSrc: "",
@@ -1131,6 +1271,7 @@ async function inspectLatestMusicResponse(page: Page, minIndex: number): Promise
     return {
       hasNewResponse: true,
       text,
+      hasVideoElement: videos.length > 0,
       videoReady: readyVideo !== null,
       durationSec: readyVideo ? readyVideo.duration : 0,
       videoSrc,
@@ -1141,36 +1282,47 @@ async function inspectLatestMusicResponse(page: Page, minIndex: number): Promise
 
 async function clickTrackDownloadMenu(page: Page, format: "mp3" | "mp4"): Promise<void> {
   const latestResponse = page.locator("model-response").last();
-  const downloadButtons = [
-    latestResponse.getByRole("button", { name: /Download\s*track|下载曲目|下载音乐|下载/i }).first(),
-    latestResponse.locator('button[aria-label*="Download" i], button[aria-label*="下载"]').first(),
-  ];
-
-  let downloadBtn: Locator | null = null;
-  for (const candidate of downloadButtons) {
-    if (await candidate.isVisible({ timeout: 2500 }).catch(() => false)) {
-      downloadBtn = candidate;
-      break;
-    }
-  }
+  const downloadBtn = await waitForAnyLocator(
+    [
+      latestResponse.getByRole("button", { name: /Download\s*track|下载曲目|下载音乐|下载/i }).first(),
+      latestResponse.locator('button[aria-label*="Download" i], button[aria-label*="下载"]').first(),
+    ],
+    8000,
+  );
   if (!downloadBtn) {
     throw new BrowserError("Could not find 'Download track' button in Gemini music response.");
   }
 
+  const enableDeadline = Date.now() + 8000;
+  while (Date.now() < enableDeadline) {
+    const disabled =
+      (await downloadBtn.getAttribute("aria-disabled")) === "true" ||
+      (await downloadBtn.isDisabled().catch(() => false));
+    if (!disabled) break;
+    await sleep(200);
+  }
+
   await downloadBtn.click({ timeout: 5000 });
-  await sleep(400);
+  await sleep(300);
 
   const itemMatcher =
     format === "mp3"
       ? /Audio\s*only|仅音频|MP3/i
       : /Video|视频|MP4/i;
 
-  const menuItem = page
-    .locator('[role="menuitem"], [role="option"], button')
-    .filter({ hasText: itemMatcher })
-    .first();
+  const menuItem = await waitForAnyLocator(
+    [
+      page
+        .locator(
+          '.cdk-overlay-container gem-menu-item, .cdk-overlay-container [role="menuitem"], .cdk-overlay-container [role="option"], .cdk-overlay-container button',
+        )
+        .filter({ hasText: itemMatcher })
+        .first(),
+    ],
+    4000,
+  );
 
-  if (!(await menuItem.isVisible({ timeout: 3000 }).catch(() => false))) {
+  if (!menuItem) {
     await page.keyboard.press("Escape").catch(() => {});
     throw new BrowserError(
       `Could not find '${format === "mp3" ? "Audio only" : "Video"}' download option in track menu.`,
@@ -1228,9 +1380,9 @@ export async function runMusicGeneration(
         break;
       }
 
-      if (!active) {
+      if (!active && !snapshot.hasVideoElement) {
         settledWithoutVideoCount += 1;
-        if (settledWithoutVideoCount >= 6) {
+        if (settledWithoutVideoCount >= 4) {
           if (isQuotaText(snapshot.text)) {
             throw new QuotaError(
               `Gemini music generation quota reached: ${snapshot.text.slice(0, 240)}`,
@@ -1238,6 +1390,12 @@ export async function runMusicGeneration(
           }
           if (isRefusalText(snapshot.text, "music")) {
             throw new RefusalError("Gemini refused the music generation request.", snapshot.text);
+          }
+        }
+        if (settledWithoutVideoCount >= 12) {
+          const substantiveText = snapshot.text.replace(/^Gemini said\s*/i, "").trim();
+          if (substantiveText.length > 25 && !MUSIC_PROGRESS_TEXT_RE.test(substantiveText)) {
+            throw new RefusalError("Gemini did not produce a music track.", snapshot.text);
           }
         }
       } else {
@@ -1260,13 +1418,18 @@ export async function runMusicGeneration(
     );
   }
 
-  await configureCdpDownloadDir(page, params.downloadDir);
+  const downloadGuard = await acquireCdpDownloadDir(page, params.downloadDir);
   const beforeFiles = new Set<string>(readdirSync(params.downloadDir));
 
   let downloadedPath: string;
   try {
     await clickTrackDownloadMenu(page, params.format);
-    downloadedPath = await waitForDownloadedFile(params.downloadDir, beforeFiles, 45_000);
+    downloadedPath = await waitForDownloadedFile(
+      params.downloadDir,
+      beforeFiles,
+      45_000,
+      downloadGuard.getCompletedPath,
+    );
   } catch (downloadErr) {
     if (params.format === "mp4" && readySnapshot.videoSrc) {
       const buf = await downloadBinaryInPage(page, readySnapshot.videoSrc);
@@ -1276,6 +1439,8 @@ export async function runMusicGeneration(
     } else {
       throw downloadErr;
     }
+  } finally {
+    await downloadGuard.cleanup();
   }
 
   return {

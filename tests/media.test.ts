@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   detectRasterFormat,
+  isGeminiBlobUrl,
   looksLikeHtml,
   parseEbur128Output,
   parseFfprobeJson,
@@ -71,6 +72,23 @@ describe("validateMediaUrl", () => {
 
   it("trims surrounding whitespace", () => {
     expect(validateMediaUrl("  https://ggpht.com/a  ")).toBe("https://ggpht.com/a");
+  });
+});
+
+describe("isGeminiBlobUrl", () => {
+  it("accepts strictly same-origin https gemini.google.com blob URLs", () => {
+    expect(isGeminiBlobUrl("blob:https://gemini.google.com/38080a9f-73f5-41e1-a259-7d23907e2b0b")).toBe(
+      true,
+    );
+    expect(isGeminiBlobUrl("  blob:https://gemini.google.com/uuid-123  ")).toBe(true);
+  });
+
+  it("rejects non-gemini or non-https blob URLs", () => {
+    expect(isGeminiBlobUrl("blob:https://evil.com/abc")).toBe(false);
+    expect(isGeminiBlobUrl("blob:http://gemini.google.com/abc")).toBe(false);
+    expect(isGeminiBlobUrl("blob:https://gemini.google.com.evil.com/abc")).toBe(false);
+    expect(isGeminiBlobUrl("javascript:alert(1)")).toBe(false);
+    expect(isGeminiBlobUrl("https://gemini.google.com/app")).toBe(false);
   });
 });
 

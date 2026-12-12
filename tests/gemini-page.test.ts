@@ -40,6 +40,11 @@ describe("isRefusalText — English", () => {
   it("flags music-only refusal phrasings", () => {
     expect(isRefusalText("Music generation is not available right now.", "music")).toBe(true);
     expect(isRefusalText("Music generation is not available right now.", "image")).toBe(false);
+    const liveFailure =
+      "Music generation could not complete for this request. Please try again, or adjust the prompt slightly (for example, by describing the mood or instruments in a different way) and give it another shot.";
+    expect(isRefusalText(liveFailure, "music")).toBe(true);
+    expect(isRefusalText(liveFailure, "image")).toBe(false);
+    expect(isRefusalText("Generation failed. Please try again.", "music")).toBe(true);
   });
 
   it("is case-insensitive", () => {

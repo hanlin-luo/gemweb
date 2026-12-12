@@ -19,6 +19,19 @@ function isAllowedMediaHost(hostname: string): boolean {
   );
 }
 
+export function isGeminiBlobUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed.startsWith("blob:https://gemini.google.com/")) {
+    return false;
+  }
+  try {
+    const inner = new URL(trimmed.slice("blob:".length));
+    return inner.protocol === "https:" && inner.hostname.toLowerCase() === "gemini.google.com";
+  } catch {
+    return false;
+  }
+}
+
 export function validateMediaUrl(url: string): string {
   const trimmed = url.trim();
   if (!trimmed) {
@@ -160,33 +173,119 @@ interface PageFetchResult {
 
 async function fetchInPageAsBase64(page: Page, targetUrl: string): Promise<PageFetchResult> {
   return page.evaluate(async (fetchUrl: string): Promise<PageFetchResult> => {
-    const res = await fetch(fetchUrl, { credentials: "include" });
-    const contentType = res.headers.get("content-type") ?? "";
-    if (!res.ok) {
+    try {
+      const res = await fetch(fetchUrl, { credentials: "include" });
+      const contentType = res.headers.get("content-type") ?? "";
+      if (!res.ok) {
+        return {
+          ok: false,
+          status: res.status,
+          statusText: res.statusText,
+          contentType,
+          base64: "",
+        };
+      }
+      const arrayBuffer = await res.arrayBuffer();
+      const bytes = new Uint8Array(arrayBuffer);
+      const chunkSize = 0x8000;
+      const chunks: string[] = [];
+      for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+        const slice = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length));
+        chunks.push(String.fromCharCode(...slice));
+      }
       return {
-        ok: false,
+        ok: true,
         status: res.status,
         statusText: res.statusText,
         contentType,
+        base64: btoa(chunks.join("")),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 0,
+        statusText: err instanceof Error ? err.message : String(err),
+        contentType: "",
         base64: "",
       };
     }
-    const arrayBuffer = await res.arrayBuffer();
-    const bytes = new Uint8Array(arrayBuffer);
-    const chunkSize = 0x8000;
-    const chunks: string[] = [];
-    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-      const slice = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length));
-      chunks.push(String.fromCharCode(...slice));
-    }
-    return {
-      ok: true,
-      status: res.status,
-      statusText: res.statusText,
-      contentType,
-      base64: btoa(chunks.join("")),
-    };
   }, targetUrl);
+}
+
+async function captureBlobImageElementInPage(
+  page: Page,
+  targetUrl: string,
+  targetFormat: ImageFormat,
+): Promise<{ width: number; height: number; base64: string } | null> {
+  const targetMime = formatToMime(targetFormat);
+  return page.evaluate(
+    async (args: { targetUrl: string; targetMime: string; targetFormat: ImageFormat }) => {
+      const imgs = Array.from(document.querySelectorAll("img"));
+      const match = imgs.find((im) => {
+        const s = im.currentSrc || im.src || "";
+        return s === args.targetUrl && im.complete && im.naturalWidth > 0 && im.naturalHeight > 0;
+      });
+      if (!match) return null;
+
+      const bitmap = await createImageBitmap(match);
+      const width = bitmap.width;
+      const height = bitmap.height;
+      let outBlob: Blob;
+      if (typeof OffscreenCanvas !== "undefined") {
+        const canvas = new OffscreenCanvas(width, height);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          bitmap.close();
+          throw new Error("Could not acquire OffscreenCanvas 2D context");
+        }
+        if (args.targetFormat === "jpeg") {
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, width, height);
+        }
+        ctx.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        outBlob = await canvas.convertToBlob({
+          type: args.targetMime,
+          ...(args.targetFormat === "png" ? {} : { quality: 0.95 }),
+        });
+      } else {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          bitmap.close();
+          throw new Error("Could not acquire HTMLCanvasElement 2D context");
+        }
+        if (args.targetFormat === "jpeg") {
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, width, height);
+        }
+        ctx.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        outBlob = await new Promise<Blob>((resolveBlob, rejectBlob) => {
+          canvas.toBlob(
+            (blob) => {
+              if (blob) resolveBlob(blob);
+              else rejectBlob(new Error("canvas.toBlob returned null"));
+            },
+            args.targetMime,
+            args.targetFormat === "png" ? undefined : 0.95,
+          );
+        });
+      }
+
+      const outBytes = new Uint8Array(await outBlob.arrayBuffer());
+      const chunkSize = 0x8000;
+      const chunks: string[] = [];
+      for (let offset = 0; offset < outBytes.length; offset += chunkSize) {
+        const slice = outBytes.subarray(offset, Math.min(offset + chunkSize, outBytes.length));
+        chunks.push(String.fromCharCode(...slice));
+      }
+      return { width, height, base64: btoa(chunks.join("")) };
+    },
+    { targetUrl, targetMime, targetFormat },
+  );
 }
 
 export async function downloadImageInPage(
@@ -194,8 +293,27 @@ export async function downloadImageInPage(
   url: string,
   targetFormat: ImageFormat,
 ): Promise<DownloadedImage> {
-  const validatedOriginal = validateMediaUrl(url);
-  const fullResUrl = toFullResImageUrl(validatedOriginal);
+  const trimmedUrl = url.trim();
+  const isBlob = isGeminiBlobUrl(trimmedUrl);
+  if (isBlob) {
+    const captured = await captureBlobImageElementInPage(page, trimmedUrl, targetFormat);
+    if (captured) {
+      const buffer = Buffer.from(captured.base64, "base64");
+      const detected = detectRasterFormat(buffer);
+      if (buffer.length > 0 && !looksLikeHtml(buffer) && detected) {
+        return {
+          buffer,
+          width: captured.width,
+          height: captured.height,
+          format: targetFormat,
+          sourceUrl: trimmedUrl,
+        };
+      }
+    }
+  }
+
+  const validatedOriginal = isBlob ? trimmedUrl : validateMediaUrl(trimmedUrl);
+  const fullResUrl = isBlob ? trimmedUrl : toFullResImageUrl(validatedOriginal);
   const attemptUrls = fullResUrl === validatedOriginal ? [fullResUrl] : [fullResUrl, validatedOriginal];
 
   let rawBuffer: Buffer | null = null;

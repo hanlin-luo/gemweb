@@ -292,6 +292,26 @@ describe("parseLimitsFromBatchResponse", () => {
     expect(limits[1]).toMatchObject({ featureId: 19, usedPct: 100, limit: 50, remaining: 0, exhausted: true });
   });
 
+  it("parses live Google entries where featureMeta[0] is null and active flag is numeric", () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const liveEntry = (fid: number, usedPct: number, limit: number, remaining: number) => [
+      [null, fid],
+      2,
+      usedPct,
+      [nowSec + 3600, 975144000],
+      limit,
+      remaining,
+    ];
+    const text = buildBatchResponse([
+      wrbFr("qpEbW", [[liveEntry(17, 0, 48384, 48250)], ""]),
+      wrbFr("qpEbW", [[liveEntry(19, 12, 48384, 42000)], ""]),
+    ]);
+    const limits = parseLimitsFromBatchResponse(text);
+    expect(limits).toHaveLength(2);
+    expect(limits[0]).toMatchObject({ featureId: 17, usedPct: 0, limit: 48384, remaining: 48250 });
+    expect(limits[1]).toMatchObject({ featureId: 19, usedPct: 12, limit: 48384, remaining: 42000 });
+  });
+
   it("ignores entries without an integer feature id at entry[0][1]", () => {
     const badEntry = [[2, "17", 2], true, 42, [0, 0], 10, 5];
     const text = buildBatchResponse([wrbFr("qpEbW", [[badEntry]])]);

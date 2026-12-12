@@ -97,7 +97,7 @@ export const MODELS: Record<string, ModelSpec> = {
   auto: {
     key: "auto",
     hash: null,
-    uiLabels: ["Auto"],
+    uiLabels: ["Auto", "Adapts to your needs"],
     defaultThinking: "low",
     supportsThinking: false,
   },
