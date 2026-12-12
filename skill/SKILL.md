@@ -14,7 +14,7 @@ Use `gemweb` to drive Gemini Web through the user's local Chrome/Chromium sessio
 
 ## Execution Priority
 
-1. **Prefer MCP tools** whenever the `gemweb` MCP server is registered in your environment:
+1. **Prefer MCP tools** whenever the `gemweb` MCP server is registered in your environment (if not yet registered, offer or run `gemweb setup add <claude|cursor|codex|antigravity|all>` to wire MCP + this skill automatically):
    - `gemweb_image` — 2K image generation & reference-based editing
    - `gemweb_music` — Lyria 3.5 music generation (`.mp3` / `.mp4`, optional 48kHz `.wav`)
    - `gemweb_chat` — Gemini Web chat with optional file attachments or `cid` continuation
@@ -86,4 +86,5 @@ To route a request to a profile with remaining quota:
 
 ## SynthID & Usage Reminder
 
-Images and music produced by Gemini Web / Lyria 3.5 include embedded Google **SynthID** digital watermarks. Remind the user about SynthID watermarking and applicable Google terms / AI-disclosure expectations whenever preparing assets for publication or commercial distribution.
+- **SynthID watermark**: Images and music produced by Gemini Web / Lyria 3.5 include embedded Google **SynthID** digital watermarks. Remind the user about SynthID watermarking and applicable Google terms / AI-disclosure expectations whenever preparing assets for publication or commercial distribution.
+- **Responsible, low-frequency use only**: Keep usage personal, interactive, and on-demand. Never build 24/7 cron scraping, high-concurrency batch loops, or public API proxies around `gemweb`. If a Google account triggers a verification challenge, CAPTCHA, or repeated auth/quota failure, stop immediately and ask the user to inspect manually with `gemweb ... --headed --no-daemon`.

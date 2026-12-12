@@ -1,41 +1,122 @@
 # gemweb
 
-**Browser-Native CLI、stdio MCP Server 与 Agent Skill — 直接驱动 Gemini Web（Nano Banana 3/2 原生 2K 生图/改图、Lyria 3.5 配乐、对话、多账号 Profile 与配额查询）。**
+**Browser-Native CLI、stdio MCP Server 与 Agent Skill — 直接驱动 Gemini Web（Nano Banana 3/2 原生 2K 生图/改图、Lyria 3.5 配乐、对话、多账号 Profile、配额查询与客户端一键配置）。**
 
-> A lean, fast, Browser-Native CLI + stdio MCP server + Agent Skill for Gemini Web — native `=s0` 2K image generation & editing (Nano Banana 3 / 2), Lyria 3.5 music generation, chat, isolated multi-account profiles, and instant quota checks.
+> A lean, fast, Browser-Native CLI + stdio MCP server + Agent Skill for Gemini Web — native `=s0` 2K image generation & editing (Nano Banana 3 / 2), Lyria 3.5 music generation, chat, isolated multi-account profiles, instant quota checks, and one-command client setup.
+
+Repository: <https://github.com/hanlin-luo/gemweb>
+
+---
+
+## 给 AI Agent 的一键配置 Prompt / One-Paste Prompt for AI Agents
+
+如果你正在用 **Claude Code / Cursor / Codex / Antigravity**，不需要自己记命令，直接把下面整段复制发给你的 Agent，它会自动完成安装、诊断、MCP 接入、Skill 安装，并引导你扫码/登录账号：
+
+<details open>
+<summary><strong>中文 Prompt（直接复制发给你的 AI Agent）</strong></summary>
+
+```text
+请帮我安装并配置 gemweb（https://github.com/hanlin-luo/gemweb），让我可以直接用本地 Chrome 登录过的 Gemini 网页版额度来生成原生 2K 图片（Nano Banana 3）、Lyria 3.5 配乐、对话与查询配额。
+
+按顺序执行：
+1. 检查本机 Node.js（需要 >=20）、Chrome/Brave/Edge 以及可选的 ffmpeg/ffprobe。
+2. 优先运行 `npm install -g gemweb`（若 npm 暂未发布或失败，则 `git clone https://github.com/hanlin-luo/gemweb.git ~/.local/share/gemweb && cd ~/.local/share/gemweb && npm install && npm run build && npm link`）。
+3. 运行 `gemweb doctor` 确认可执行文件与浏览器探测正常。
+4. 运行 `gemweb setup add all`（若你只需要接入当前客户端，可替换为 claude / cursor / codex / antigravity）自动注册 stdio MCP 与 Agent Skill；之后再跑一遍 `gemweb setup list` 核对状态。
+5. 等配置写入后告诉我：运行 `gemweb login` 在弹窗中登录我的 Google 账号（并提示开启 Gemini Apps Activity）。
+6. 等我告诉你“已登录”后，运行 `gemweb status` 和 `gemweb limits` 验证登录态与 13 项实时配额是否全部可读。
+注意：仅用于我本机按需低频辅助，不要编写定时批跑或并发刷量脚本。
+```
+
+</details>
+
+<details>
+<summary><strong>English Prompt (Copy & paste into Claude Code / Cursor / Codex / Antigravity)</strong></summary>
+
+```text
+Please install and configure `gemweb` (https://github.com/hanlin-luo/gemweb) on this machine so you can use my signed-in Gemini Web session via MCP and Agent Skill for native 2K Nano Banana 3/2 images, Lyria 3.5 music, chat, and quota checks.
+
+Follow these steps in order:
+1. Check Node.js (>=20), local Chrome/Brave/Edge, and optional ffmpeg/ffprobe.
+2. Install with `npm install -g gemweb` (if unavailable on npm or installation fails, clone `https://github.com/hanlin-luo/gemweb.git`, run `npm install && npm run build && npm link`).
+3. Run `gemweb doctor` to confirm CLI and browser detection.
+4. Run `gemweb setup add all` (or target my specific client: `claude`, `cursor`, `codex`, `antigravity`) to wire the MCP server and bundled SKILL.md, then confirm with `gemweb setup list`.
+5. Pause and ask me to run `gemweb login` in my terminal and complete Google sign-in in the Chrome window (ensuring Gemini Apps Activity is enabled).
+6. Once I confirm login is complete, verify with `gemweb status` and `gemweb limits`.
+Important: Keep automation strictly personal and low-frequency on demand — do not set up cron loops, bulk scraping, or high-concurrency batches.
+```
+
+</details>
 
 ---
 
 ## 为什么选择 Browser-Native / Why Browser-Native?
 
-相比逆向工程 HTTP/WebChannel 重放或自带 300MB 浏览器的自动化方案，`gemweb` 直接通过 `playwright-core` 的 `connectOverCDP` 连接本机已安装的 Chrome / Edge / Brave / Chromium（不带 `--enable-automation` 标志），并通过后台常驻守护进程（默认空闲 180s 自动退出）复用会话：
+相比逆向工程 HTTP/WebChannel 重放或自带 300MB 浏览器的自动化方案，`gemweb` 直接通过 `playwright-core` 的 `connectOverCDP` 连接本机已安装的 Chrome / Edge / Brave / Chromium（不带 `--enable-automation` 标志），并通过后台常驻守护进程（默认空闲 180s 自动退出，生成期间每 30s 心跳续期）复用会话：
 
 - **零额外浏览器下载 / Zero browser bloat**：复用本机已有 Chromium 系浏览器，无需下载 300MB+ 独立内核。
-- **无需逆向 BotGuard / No fragile protocol replay**：绕开频繁失效的 cookie/token 抓包与反爬签名逆向，直接复用真实登录态。
-- **原生 2K 无损出图 / Native `=s0` 2K download**：在页面同源登录态内改写 `googleusercontent.com` 资源为 `=s0` 并 `fetch` 拉取原图，支持 PNG / JPEG / WebP 转换。
-- **下载隔离 / Isolated downloads**：音乐与媒体通过独立临时目录落地，绝不污染用户 `~/Downloads`。
-- **双语抗漂移 / `?hl=en` & selector resilience**：统一加载 `https://gemini.google.com/app?hl=en` 搭配多语种选择器兜底，降低 UI 更新导致的脚本失效。
+- **无需逆向 BotGuard / No fragile protocol replay**：绕开频繁失效的 cookie/token 抓包与 TLS/请求上下文分裂问题，直接复用真浏览器同源登录态。
+- **原生 2K 无损出图 / Native `=s0` + `blob:` capture**：自动将 `googleusercontent.com` 资源改写为 `=s0`，同时兼容新版 Gemini 渲染后即吊销的 `blob:` 图片元素直接从 DOM 提取无损 2K 像素，支持 PNG / JPEG / WebP 转换。
+- **Lyria 3.5 工程化收口 / Production-ready audio pipeline**：内置 `ffprobe` 时长校验、EBU R128 响度报告、`--wav` 48kHz 16-bit 立体声导出、拒答快速失败与 CDP 下载目录隔离（绝不污染 `~/Downloads`）。
+- **双语抗漂移 / `?hl=en` & selector resilience**：统一加载 `https://gemini.google.com/app?hl=en` 搭配多语种选择器兜底与 `.cdk-overlay-container` 作用域隔离。
 
 ---
 
-## 快速开始（3 步）/ 3-Step Quick Start
+## 与原版 `gemcli` 的差异 / Comparison with `gemcli`
 
-前置要求 / Prerequisites: **Node.js >= 20**、本机已安装 Google Chrome / Brave / Microsoft Edge / Chromium（可选 `ffmpeg` / `ffprobe` 用于音乐响度检测与 WAV 转码）。
+`gemweb` 面向需要 **Gemini Web 原生 2K 生图/改图 + Lyria 3.5 配乐 + 多账号额度 + Agent MCP/Skill** 的实战工作流从头设计，不是原版 Python `gemcli` 的 1:1 复刻：
 
-### 1. 构建与安装 / Build & Link
+| 对比维度 | 原版 `gemcli` (`0.14.0`) | `gemweb` |
+|---|---|---|
+| **运行栈与架构** | Python CLI + Chrome 抓 BotGuard 票 + Python 重放私有 RPC | Node.js / TypeScript + CDP 直连本机真 Chrome DOM（同源会话，零私有 RPC 逆向） |
+| **原生 2K 生图 (`image`)** | 默认锁 `=s1536` 且不传 thinking；不传 `-o` 会弹 Preview；拒答常静默 `exit 0` | 默认 `nb3` + `high` + `=s0` / `blob:` 原生 2K 无损直采；支持 PNG/JPEG/WebP 与精确退出码 `0–7` |
+| **Lyria 3.5 配乐 (`music`)** | CLI 不开放 `--thinking`，拒答静默 `exit 0`，无响度/WAV 检查 | 内置 `ffprobe` + EBU R128 响度 + `--wav` 48kHz 母带 + 拒答快速失败 + CDP 下载严格隔离 |
+| **客户端接入** | `gemcli setup add <client>` + `skill install` | **`gemweb setup list/add/remove`**（支持 `claude`、`cursor`、`codex`、`antigravity`、`claude-desktop`、`windsurf`）+ `skill install` |
+| **未实现 / 刻意裁掉的能力** | 包含 `video`（Omni 视频）、`research`、`keepalive`（每 4 小时后台扫号保活）、`hack claude`（网页反代编程）、`login --manual` | **暂未实现** `video` / `research` / `keepalive`；**刻意不做** `hack claude` 等高危反代与定时保活养号行为 |
+
+---
+
+## 3 分钟快速上手 / 3-Minute Quick Start
+
+前置要求 / Prerequisites：**Node.js >= 20**、本机已安装 Google Chrome / Brave / Microsoft Edge / Chromium（可选安装 `ffmpeg` / `ffprobe` 用于音乐响度检测与 `--wav` 导出）。
+
+### 第 1 步：安装 / Step 1: Install
 
 ```bash
-npm install && npm run build
+# 方式 A：通过 npm 全局安装（推荐）/ Option A: Global install via npm
+npm install -g gemweb
 
-# 方式 A：全局链接 `gemweb` 命令 / Option A: global link
-npm link
-
-# 方式 B：直接运行 / Option B: run directly without linking
-node dist/bin.js --version
-# 或 / or: npx gemweb --version
+# 方式 B：免全局安装直接用 npx / Option B: Run on-demand via npx
+npx gemweb --version
 ```
 
-### 2. 登录 Google 账号 / Sign In
+<details>
+<summary>从源码构建（若 npm 尚未发布或需要本地开发）/ Build from source</summary>
+
+```bash
+git clone https://github.com/hanlin-luo/gemweb.git
+cd gemweb
+npm install && npm run build
+npm link
+```
+
+</details>
+
+### 第 2 步：一键接入 AI 客户端 MCP 与 Skill / Step 2: Wire MCP & Skill
+
+```bash
+# 查看本机已检测到的 AI 客户端 / Inspect detected clients
+gemweb setup list
+
+# 一键为所有已检测到的客户端写入 MCP 配置并安装 SKILL.md
+gemweb setup add all
+
+# 或仅指定单个/多个客户端（claude, cursor, codex, antigravity, claude-desktop, windsurf）
+gemweb setup add claude
+gemweb setup add cursor,codex
+```
+
+### 第 3 步：登录 Google 账号 / Step 3: Sign In
 
 ```bash
 # 默认账号（default）/ Default profile
@@ -45,23 +126,41 @@ gemweb login
 gemweb login -p work
 ```
 
-每个 Profile 拥有完全独立的浏览器数据目录 `~/.gemweb/profiles/<name>/chrome`（可通过 `GEMWEB_HOME` 自定义根目录）。登录时会打开可见浏览器窗口，完成 Google 登录并进入 Gemini 首页后自动保存会话并退出。
+每个 Profile 拥有完全独立的浏览器数据目录 `~/.gemweb/profiles/<name>/chrome`（可通过 `GEMWEB_HOME` 自定义根目录）。登录时会打开可见浏览器窗口，完成 Google 登录（确认已开启 **Gemini Apps Activity**）并进入 Gemini 首页后自动保存会话并退出。
 
-### 3. 生图、配乐、查配额、对话 / Generate, Check Quotas & Chat
+### 第 4 步：开始使用 / Step 4: Verify & Run
 
 ```bash
+# 0) 核对环境与账号额度 / Verify environment & live quotas
+gemweb doctor --deep
+gemweb limits --all
+
 # 1) 生成原生 2K 图片（默认 nb3 + high thinking + =s0 全尺寸 PNG）
 gemweb image "isometric studio desk with warm morning sunlight, editorial photography" -a 16:9 -o desk.png
 
-# 2) 生成 Lyria 3.5 纯音乐 BGM（默认 neon + high + standard + instrumental）
-gemweb music "warm lo-fi Rhodes and upright bass, 88 BPM, cozy study ambience" -g Lo-fi -o bgm.mp3
+# 2) 生成 Lyria 3.5 纯音乐 BGM（默认 neon + high + standard + instrumental）并同步导 48kHz WAV
+gemweb music "warm lo-fi Rhodes and upright bass, 88 BPM, cozy study ambience" -g Lo-fi -o bgm.mp3 --wav bgm_48k.wav
 
-# 3) 查看所有账号实时配额与重置时间
-gemweb limits --all
-
-# 4) 发送对话（可附带文件或续聊 cid）
+# 3) 发送对话（可附带文件或续聊 cid）
 gemweb chat "Summarize the key trade-offs of CDP vs HTTP replay in 3 bullets"
 ```
+
+---
+
+## 合理使用与账号安全 / Responsible Use & Account Safety
+
+**请务必节制、合理使用 `gemweb`，不要批量或极端高并发使用：**
+
+- **定位是“个人按需效率辅助”，不是免费 API 集群**：`gemweb` 自动化操作的是 Google 消费级网页版，哪怕比私有协议重放更贴近真实浏览器，依然处于非官方自动化范畴。
+- **严禁以下高危用法（极易触发风控、限流乃至封号）**：
+  - 高并发并发拉起多个任务、24/7 循环 cron 轮询或批量自动化刷图/刷曲/爬数据；
+  - 短时间内在同一 IP 下频繁轮切大量账号，或密集轮询 `gemweb limits --all`；
+  - 将个人网页版会话包装成对外公共 API 服务或高强度编程代理后端；
+  - 在刚注册的新号上立即跑大量媒体生成。
+- **推荐的稳妥习惯**：
+  - 按需单次交互生成，尽量使用专用或副号测试，不要在绑定重要核心资产的唯一主力 Google 账号上跑激进批任务；
+  - 生成前先看一眼配额，遇到 `MODEL_REFUSAL` / `QUOTA_EXCEEDED` 停下来换思路或换号，不要死循环重试；
+  - 一旦出现 Google 人机校验（CAPTCHA）或异常提示，立刻停止自动化，改加 `--headed --no-daemon` 可视化人工确认页面状态后再继续。
 
 ---
 
@@ -89,6 +188,34 @@ gemweb chat "Summarize the key trade-offs of CDP vs HTTP replay in 3 bullets"
 
 ## 完整 CLI 参考 / Complete CLI Reference
 
+### 客户端接入 / Client Setup (`gemweb setup`)
+
+```bash
+gemweb setup list                               # 查看已检测到的客户端及 MCP / Skill 配置状态
+gemweb setup add all                            # 自动为所有已检测客户端写入 MCP 配置并安装 SKILL.md
+gemweb setup add <target>                       # 指定单个或逗号分隔客户端：claude,cursor,codex,antigravity,claude-desktop,windsurf
+gemweb setup add <target> --no-skill            # 仅写 MCP 配置，不安装 SKILL.md
+gemweb setup add <target> --npx                 # MCP 入口强制写成 `npx -y gemweb mcp`
+gemweb setup add <target> --command /path/gemweb # 指定自定义可执行文件命令路径
+gemweb setup add <target> --dry-run             # 仅预览计划修改，不落盘
+gemweb setup remove <target|all>                # 移除指定客户端或所有已配置客户端中的 gemweb MCP 项
+```
+
+支持的客户端与配置文件路径：
+
+| Target (`<target>`) | 客户端 | 配置文件路径 | 格式 | 自动附带 Skill 目标 |
+| --- | --- | --- | --- | --- |
+| `claude` (别名 `claude-code`) | Claude Code | `~/.claude.json` | JSON | `~/.claude/skills/gemweb/SKILL.md` |
+| `cursor` | Cursor | `~/.cursor/mcp.json` | JSON | `~/.cursor/skills/gemweb/SKILL.md` |
+| `codex` | Codex CLI | `~/.codex/config.toml` | TOML | `~/.codex/skills/gemweb/SKILL.md` |
+| `antigravity` (别名 `agy`) | Antigravity | `~/.gemini/config/mcp_config.json` | JSON | `~/.agents/skills/gemweb/SKILL.md` |
+| `claude-desktop` | Claude Desktop | macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`<br>Win: `%APPDATA%/Claude/claude_desktop_config.json`<br>Linux: `~/.config/Claude/claude_desktop_config.json` | JSON | — |
+| `windsurf` | Windsurf | `~/.codeium/windsurf/mcp_config.json` | JSON | — |
+
+> 说明：`gemweb setup add` 和 `remove` 会保留你原有配置里的其他 MCP server、注释、环境变量（包括 Codex 的 `[mcp_servers.gemweb.env]`），且遇损坏 JSON 会安全报错而不覆盖原文件。
+
+---
+
 ### 认证与多账号管理 / Auth & Profiles
 
 ```bash
@@ -108,7 +235,7 @@ gemweb limits [--all]                           # 查询各功能剩余配额与
 
 ### `gemweb image <prompt>` — 生图与改图 / Image Generation & Editing
 
-默认配置 / Defaults：`model=nb3`、`thinking=high`、`format=png`（若 `--out` 带 `.jpg`/`.jpeg`/`.webp` 后缀则自动推断）、自动下载 `=s0` 原生 2K 全分辨率图、超时 `240s`。
+默认配置 / Defaults：`model=nb3`、`thinking=high`、`format=png`（若 `--out` 带 `.jpg`/`.jpeg`/`.webp` 后缀则自动推断）、自动下载 `=s0` / `blob:` 原生 2K 全分辨率图、超时 `240s`。
 
 | Flag | 默认值 / Default | 说明 / Description |
 | --- | --- | --- |
@@ -165,7 +292,10 @@ gemweb image "flat vector icon of a brass compass" -m nb2 -t low -a 1:1 -o compa
 gemweb music "gentle felt piano and warm analog synth pad, 92 BPM, documentary storytelling bed" \
   -g Ambient -L standard -V instrumental -o bed.mp3 --wav bed_48k.wav
 
-# 使用模板生成短片头曲（导出 MP4）
+# 纯模板出曲（无需 prompt）
+gemweb music -m auto -T "Soundscape" -L short -V instrumental -o ambient.mp3
+
+# 使用模板 + 提示词生成短片头曲（导出 MP4）
 gemweb music -T "Intro music" "crisp plucked acoustic guitar and soft percussion, upbeat tech podcast" \
   -L short -V instrumental -o intro.mp4
 ```
@@ -207,11 +337,7 @@ gemweb browser stop [--all]                     # 停止后台 Chrome daemon
 
 ## MCP 集成 / MCP Integration (stdio)
 
-`gemweb mcp` 提供标准 stdio MCP 服务，可直接接入 Claude Code、Cursor、Codex 或 Antigravity。
-
-### 配置示例 / Client Configuration
-
-若已全局安装 / `npm link`：
+推荐直接运行 `gemweb setup add all`（或指定 `claude` / `cursor` / `codex` / `antigravity` / `claude-desktop` / `windsurf`）自动写入配置；如需手工配置，下面给出标准 JSON：
 
 ```json
 {
@@ -224,23 +350,18 @@ gemweb browser stop [--all]                     # 停止后台 Chrome daemon
 }
 ```
 
-或直接指向本地构建产物（无需全局安装）：
+或免全局安装直接走 `npx`：
 
 ```json
 {
   "mcpServers": {
     "gemweb": {
-      "command": "node",
-      "args": ["/abs/path/to/gemweb/dist/bin.js", "mcp"]
+      "command": "npx",
+      "args": ["-y", "gemweb", "mcp"]
     }
   }
 }
 ```
-
-- **Claude Code**：`claude mcp add gemweb -- gemweb mcp`（或在 `~/.claude.json` / `.mcp.json` 中写入上述 `mcpServers` 配置）。
-- **Cursor**：在 `~/.cursor/mcp.json` 或项目 `.cursor/mcp.json` 中加入上述配置。
-- **Codex**：在 `~/.codex/config.toml` 中添加 `[mcp_servers.gemweb]`（`command = "gemweb"`, `args = ["mcp"]`）。
-- **Antigravity**：在 MCP server 配置中注册 `command: "gemweb"`, `args: ["mcp"]`。
 
 ### 暴露的 5 个 MCP 工具 / Exposed MCP Tools
 
@@ -254,9 +375,9 @@ gemweb browser stop [--all]                     # 停止后台 Chrome daemon
 
 ---
 
-## Agent Skill 安装 / Installing the Agent Skill
+## Agent Skill 单独安装 / Standalone Skill Install
 
-将内置的 [`skill/SKILL.md`](skill/SKILL.md) 一键安装到常用 Agent 框架：
+若只需安装内置的 [`skill/SKILL.md`](skill/SKILL.md)（`gemweb setup add` 默认会自动一起装）：
 
 ```bash
 # 默认安装到 ~/.agents/skills/gemweb/SKILL.md
@@ -310,4 +431,4 @@ gemweb skill install --target path --dir /path/to/skills
 ### 声明与合规提示 / SynthID & Terms Notice
 
 - **SynthID 水印**：Gemini Web 生成的图片与 Lyria 3.5 音乐均由 Google 嵌入不可见的 **SynthID** 数字水印；对外分发、商用或二创前请核对当前适用条款与必要的 AI 生成标注义务。
-- **服务条款**：`gemweb` 仅自动化操作你本机浏览器中由你自行登录的 Gemini Web 会话。请合理控制请求频率并遵守 [Google Terms of Service](https://policies.google.com/terms) 与 [Generative AI Prohibited Use Policy](https://policies.google.com/terms/generative-ai/use-policy)。本工具为独立开源项目，与 Google 无隶属或官方合作关系。
+- **服务条款与适度原则**：`gemweb` 仅自动化操作你本机浏览器中由你自行登录的 Gemini Web 会话，严禁用于批量抓取、高并发接口代理或自动化养号。请合理控制请求频率并遵守 [Google Terms of Service](https://policies.google.com/terms) 与 [Generative AI Prohibited Use Policy](https://policies.google.com/terms/generative-ai/use-policy)。本工具为独立开源项目，与 Google 无隶属或官方合作关系。

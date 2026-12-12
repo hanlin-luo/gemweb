@@ -26,6 +26,7 @@ import { runDoctor } from "./services/doctor.js";
 import { generateImage } from "./services/image.js";
 import { fetchLimits, type SingleProfileLimitsResult } from "./services/limits.js";
 import { generateMusic } from "./services/music.js";
+import { listSetupClients, setupAddClients, setupRemoveClients } from "./services/setup.js";
 import { installSkill, readBundledSkill, type SkillTarget } from "./services/skill.js";
 
 interface GlobalCliOptions {
@@ -479,6 +480,106 @@ export function createCli(): Command {
     .description("Start the gemweb stdio MCP server")
     .action(async () => {
       await startMcpServer();
+    });
+
+  const setupCmd = program
+    .command("setup")
+    .description("Configure gemweb MCP server & bundled Agent Skill for AI coding clients");
+
+  setupCmd
+    .command("list")
+    .description("Show detected AI clients and current gemweb MCP/Skill status")
+    .action((_opts: unknown, cmd: Command) => {
+      const g = globalsOf(cmd);
+      const result = listSetupClients();
+      if (g.json) {
+        printJson(result);
+        return;
+      }
+      for (const client of result.clients) {
+        const mcpState = client.configured
+          ? "configured"
+          : client.detected
+            ? "detected"
+            : "not-detected";
+        const skillNote = client.skillTarget
+          ? `, skill=${client.skillInstalled ? "installed" : "missing"}`
+          : "";
+        writeOut(`${client.id.padEnd(15)} ${client.name.padEnd(15)} [${mcpState}${skillNote}] -> ${client.configPath}`);
+      }
+    });
+
+  setupCmd
+    .command("add <target>")
+    .description("Register gemweb MCP server & Skill (all, claude, cursor, codex, antigravity, claude-desktop, windsurf)")
+    .option("--no-skill", "Skip installing bundled SKILL.md")
+    .option("--npx", "Configure MCP server command as `npx -y gemweb mcp`")
+    .option("--command <cmd>", "Configure MCP server with a custom `gemweb` executable path")
+    .option("--dry-run", "Show planned config & skill changes without writing files")
+    .action(
+      async (
+        target: string,
+        opts: {
+          skill?: boolean;
+          npx?: boolean;
+          command?: string;
+          dryRun?: boolean;
+        },
+        cmd: Command,
+      ) => {
+        const g = globalsOf(cmd);
+        const result = await setupAddClients(target, {
+          withSkill: opts.skill,
+          useNpx: opts.npx,
+          command: opts.command,
+          dryRun: opts.dryRun,
+        });
+        if (g.json) {
+          printJson(result);
+          return;
+        }
+        const prefix = result.dryRun ? "[dry-run] " : "";
+        if (result.configured.length === 0) {
+          writeOut(
+            `${prefix}No supported AI clients detected. Pass an explicit target, e.g. \`gemweb setup add claude\`.`,
+          );
+        } else {
+          for (const entry of result.configured) {
+            const verb = result.dryRun ? "would configure" : entry.changed ? "configured" : "up-to-date";
+            writeOut(`${prefix}${entry.client} (${entry.name}): ${verb} -> ${entry.configPath}`);
+          }
+        }
+        for (const skill of result.skills) {
+          const verb = result.dryRun ? "would install" : "installed";
+          writeOut(`${prefix}skill (${skill.target}): ${verb} -> ${skill.installedPath}`);
+        }
+      },
+    );
+
+  setupCmd
+    .command("remove <target>")
+    .description("Remove gemweb MCP server configuration from AI client(s) (or `all`)")
+    .option("--dry-run", "Show planned removals without modifying files")
+    .action((target: string, opts: { dryRun?: boolean }, cmd: Command) => {
+      const g = globalsOf(cmd);
+      const result = setupRemoveClients(target, { dryRun: opts.dryRun });
+      if (g.json) {
+        printJson(result);
+        return;
+      }
+      const prefix = result.dryRun ? "[dry-run] " : "";
+      if (result.results.length === 0) {
+        writeOut(`${prefix}No configured AI clients found to remove.`);
+        return;
+      }
+      for (const entry of result.results) {
+        const status = entry.removed
+          ? result.dryRun
+            ? "would remove"
+            : "removed"
+          : "not configured";
+        writeOut(`${prefix}${entry.client} (${entry.name}): ${status} (${entry.configPath})`);
+      }
     });
 
   const skillCmd = program.command("skill").description("Inspect or install the bundled gemweb Agent Skill");

@@ -8,5 +8,6 @@ export * from "./services/music.js";
 export * from "./services/chat.js";
 export * from "./services/limits.js";
 export * from "./services/doctor.js";
+export * from "./services/setup.js";
 export * from "./services/skill.js";
 export { createMcpServer, startMcpServer } from "./mcp/server.js";

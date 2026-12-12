@@ -2,6 +2,29 @@
   "name": "gemweb",
   "version": "0.1.0",
   "description": "Lean, fast, Browser-Native CLI + stdio MCP server + Agent Skill for Gemini Web (2K Nano Banana 3/2 images, Lyria 3.5 music, chat, profiles & quotas)",
+  "author": "Hanlin Luo",
+  "homepage": "https://github.com/hanlin-luo/gemweb#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hanlin-luo/gemweb.git"
+  },
+  "bugs": {
+    "url": "https://github.com/hanlin-luo/gemweb/issues"
+  },
+  "keywords": [
+    "gemini",
+    "gemini-web",
+    "nano-banana",
+    "lyria",
+    "cli",
+    "mcp",
+    "mcp-server",
+    "playwright",
+    "cdp",
+    "agent-skill",
+    "image-generation",
+    "music-generation"
+  ],
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -29,6 +52,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test",
     "clean": "rm -rf dist"
   },
   "dependencies": {

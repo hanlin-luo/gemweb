@@ -9,6 +9,7 @@ export type SkillTarget = "agents" | "claude" | "codex" | "cursor" | "path";
 export interface InstallSkillOptions {
   target?: SkillTarget;
   customDir?: string;
+  homeDir?: string;
 }
 
 export interface InstallSkillResult {
@@ -47,7 +48,7 @@ export function resolveSkillInstallPath(opts: InstallSkillOptions = {}): {
     );
   }
 
-  const home = homedir();
+  const home = opts.homeDir ?? homedir();
   switch (target) {
     case "agents":
       return { target, destPath: join(home, ".agents", "skills", "gemweb", "SKILL.md") };
